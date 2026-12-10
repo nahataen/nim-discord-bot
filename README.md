@@ -6,7 +6,7 @@ Bot aparte de botpoppa. No toca Zyra ni botpoppa. Vive en su propio servidor nue
 
 ## Los 2 modos
 
-- **Modo admin (solo tu usuario `1319272465092051035`):** las herramientas. En `/ia` ya no existe nada: al etiquetar al bot en lenguaje natural, el agente arma un plan y ejecuta cambios en el servidor, o usa una herramienta guardada. Máximo 10 cambios por pedido.
+- **Modo admin (solo el usuario definido en el env (no se adjunto hasta despliegue en producción)):** las herramientas. En `/ia` ya no existe nada: al etiquetar al bot en lenguaje natural, el agente arma un plan y ejecuta cambios en el servidor, o usa una herramienta guardada. Máximo 10 cambios por pedido.
 - **Modo conversación (todos los demás):** solo responde mensajes. Si otra persona le pide crear/borrar/mover cosas, el bot responde que eso solo lo hace el admin. Ninguna herramienta se ejecuta sin ser el admin.
 
 ## Qué puede hacer el admin (herramientas)
