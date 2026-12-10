@@ -7,5 +7,6 @@ memoria/usuarios/
 memoria/contador-larry.json
 memoria/memory.md
 *.log
+.aistudio/
 
 

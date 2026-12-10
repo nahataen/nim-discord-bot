@@ -30,13 +30,13 @@ export function indexarMemoria(texto, origen) {
   let orden = 0;
   for (const linea of String(texto || '').split('\n')) {
     const limpia = linea.trim();
+    if (!limpia || limpia.startsWith('# ')) continue;
     if (limpia.startsWith('##')) {
       seccion = limpia.replace(/^#+\s*/, '');
       continue;
     }
-    if (!limpia.startsWith('- ')) continue;
-    const cuerpo = limpia.slice(2).trim();
-    if (!cuerpo || cuerpo.startsWith('Todavía sin')) continue;
+    const cuerpo = limpia.startsWith('- ') ? limpia.slice(2).trim() : (seccion !== 'Registro reciente' ? limpia : '');
+    if (!cuerpo || cuerpo.startsWith('Todavía sin') || cuerpo.startsWith('Define aquí')) continue;
     const base = seccion === 'Notas' ? (origen === 'general' ? 2 : 1) : 0;
     fragmentos.push({
       origen,

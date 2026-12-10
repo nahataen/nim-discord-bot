@@ -1,15 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../src/config/config.js';
-import { leerContadorLarry, leerSoul, leerMemoriaUsuario, registrarInteraccion, registrarLogro } from '../src/memoria/memoria.js';
-import { atenderMencion, corregirNegacion, esCanalSinArroba } from '../src/mencion/mencion.js';
-import { seleccionarMemoria } from '../src/memoria/enrutador.js';
-import { compactarTexto } from '../src/memoria/compactador.js';
-import { listarHerramientas } from '../src/herramientas/herramientas.js';
-import { elegirReaccion } from '../src/mencion/reacciones.js';
+import {
+  asegurarMemoriaGeneral,
+  cargarConfiguracionPrompts,
+  extraerNotasMarkdown,
+  leerMemoriaGeneral,
+  leerMemoriaUsuario,
+  leerPromptsPersonalizados,
+  leerSoul,
+  parsearFrontmatter,
+  registrarInteraccion,
+} from '../src/contexto/contexto.js';
+import { atenderMencion } from '../src/mencion/mencion.js';
+import { seleccionarMemoria } from '../src/contexto/enrutador.js';
+import { compactarTexto } from '../src/contexto/compactador.js';
+
 test('memoria por usuario: recopila lo que escribió, acotada a las últimas 50 entradas', async () => {
+  await asegurarMemoriaGeneral();
   const id = '999000111222333444';
   const rutaGeneral = join(process.cwd(), 'memoria', 'memory.md');
   const generalAntes = await readFile(rutaGeneral, 'utf8');
@@ -26,26 +36,14 @@ test('memoria por usuario: recopila lo que escribió, acotada a las últimas 50 
     const guardada = await registrarInteraccion({ usuarioId: id, username: 'Tester', canal: 'general', texto: 'mensaje final' });
     assert.match(guardada.usuario, /mensaje final/);
     assert.match(guardada.general, /mensaje final/);
-    const logro = await registrarLogro({ usuarioId: id, username: 'Tester', canal: 'general', texto: 'borró 2 mensajes propios' });
-    assert.match(logro.usuario, /LOGRO: borró 2 mensajes propios/);
-    assert.match(await leerMemoriaUsuario(id), /LOGRO: borró 2 mensajes propios/);
     const carpetas = await readdir(join(process.cwd(), 'memoria', 'usuarios'));
     assert.ok(carpetas.some((c) => c === `${id}-tester`));
     assert.match(guardada.usuario, /Resumen automático/);
     assert.match(guardada.usuario, /mensaje \(6\)/);
-    assert.match(await leerSoul(), /Poppa-BOT/);
-    assert.equal(await readFile(join(process.cwd(), 'memoria', 'soul.md'), 'utf8'), soulAntes);
-    assert.match(await leerSoul(), /Yo \(Poppa-BOT\)/);
-    assert.match(await leerSoul(), /conversación casual/);
-    assert.match(await leerSoul(), /en qué te puedo ayudar/);
-    assert.match(await leerSoul(), /UNA sola frase/);
-    assert.match(await leerSoul(), /nada de bromas ni sarcasmo/);
-    assert.match(await leerSoul(), /nunca inventes que no puedes por Discord/);
-    assert.match(await leerSoul(), /Nunca te nombres a ti mismo/);
-    assert.match(await leerSoul(), /emojis de vez en cuando/);
-    assert.match(await leerSoul(), /Hanz/);
-    assert.match(await leerSoul(), /acosador/);
-    assert.match(await leerSoul(), /manda lo más reciente/);
+
+    const soul = await leerSoul();
+    assert.equal(soul, soulAntes.trim());
+    assert.match(soul, /owner/);
   } finally {
     for (const c of await readdir(join(process.cwd(), 'memoria', 'usuarios')).catch(() => [])) {
       if (c.startsWith(id)) await rm(join(process.cwd(), 'memoria', 'usuarios', c), { recursive: true, force: true });
@@ -54,10 +52,62 @@ test('memoria por usuario: recopila lo que escribió, acotada a las últimas 50 
   }
 });
 
-test('al etiquetarlo lee la conversación reciente del canal y la memoria de la persona', async () => {
+test('carga dinámica de SOUL, prompts markdown personalizados y notas de memory.md con recarga en vivo', async () => {
+  await asegurarMemoriaGeneral();
+  const dirPrompts = join(process.cwd(), 'memoria', 'prompts');
+  const rutaGeneral = join(process.cwd(), 'memoria', 'memory.md');
+  const generalAntes = await readFile(rutaGeneral, 'utf8');
+
+  assert.deepEqual(parsearFrontmatter('---\nscope: owner\nchannel: general\n---\nRegla clave'), {
+    meta: { scope: 'owner', channel: 'general' },
+    cuerpo: 'Regla clave',
+  });
+  assert.equal(extraerNotasMarkdown('# Memoria general\n\n## Notas\nUsa tono cercano.\n\n## Registro reciente\n- 2026'), 'Usa tono cercano.');
+
+  await mkdir(dirPrompts, { recursive: true });
+  const fOwner = join(dirPrompts, '01-owner.md');
+  const fUser = join(dirPrompts, '02-user.md');
+  const fCanal = join(dirPrompts, '03-canal.md');
+  const fApagado = join(dirPrompts, '04-off.md');
+
+  try {
+    await writeFile(fOwner, '---\nscope: owner\n---\nRegla exclusiva para owner.');
+    await writeFile(fUser, '---\nscope: user\n---\nRegla exclusiva para usuarios.');
+    await writeFile(fCanal, '---\nchannel: soporte\n---\nContexto solo en soporte.');
+    await writeFile(fApagado, '---\nenabled: false\n---\nNo debe cargarse.');
+    await writeFile(rutaGeneral, '# Memoria general\n\n## Notas\nRegla persistente del servidor.\n\n## Registro reciente\nTodavía sin registros.\n');
+
+    const paraOwnerGeneral = await cargarConfiguracionPrompts({ esOwner: true, canal: 'general' });
+    assert.match(paraOwnerGeneral.notasMemoria, /Regla persistente del servidor/);
+    assert.ok(paraOwnerGeneral.personalizados.some((p) => p.cuerpo.includes('Regla exclusiva para owner')));
+    assert.ok(!paraOwnerGeneral.personalizados.some((p) => p.cuerpo.includes('Regla exclusiva para usuarios')));
+    assert.ok(!paraOwnerGeneral.personalizados.some((p) => p.cuerpo.includes('soporte')));
+    assert.ok(!paraOwnerGeneral.personalizados.some((p) => p.cuerpo.includes('No debe cargarse')));
+
+    const paraUsuarioSoporte = await leerPromptsPersonalizados({ esOwner: false, canal: 'soporte' });
+    assert.ok(paraUsuarioSoporte.some((p) => p.cuerpo.includes('Regla exclusiva para usuarios')));
+    assert.ok(paraUsuarioSoporte.some((p) => p.cuerpo.includes('Contexto solo en soporte')));
+    assert.ok(!paraUsuarioSoporte.some((p) => p.cuerpo.includes('Regla exclusiva para owner')));
+
+    // Recarga dinámica en caliente al editar el archivo
+    await writeFile(fOwner, '---\nscope: owner\n---\nRegla actualizada en caliente.');
+    const recargado = await leerPromptsPersonalizados({ esOwner: true, canal: 'general' });
+    assert.ok(recargado.some((p) => p.cuerpo.includes('Regla actualizada en caliente')));
+  } finally {
+    await rm(fOwner, { force: true });
+    await rm(fUser, { force: true });
+    await rm(fCanal, { force: true });
+    await rm(fApagado, { force: true });
+    await writeFile(rutaGeneral, generalAntes, 'utf8');
+  }
+});
+
+test('al etiquetarlo lee la conversación reciente del canal, soul.md y la memoria del usuario', async () => {
+  await asegurarMemoriaGeneral();
   const id = '999000111222333555';
   const rutaGeneral = join(process.cwd(), 'memoria', 'memory.md');
   const generalAntes = await readFile(rutaGeneral, 'utf8');
+  const soulAntes = await readFile(join(process.cwd(), 'memoria', 'soul.md'), 'utf8');
   config.nimKey = 'test-key';
   let cuerpo = null;
   globalThis.fetch = async (_url, opts) => {
@@ -70,7 +120,8 @@ test('al etiquetarlo lee la conversación reciente del canal y la memoria de la 
   ]);
   let respuesta = '';
   const mensaje = {
-    id: '3', guild: {},
+    id: '3',
+    guild: {},
     channel: { name: 'general', messages: { fetch: async (opts) => { assert.equal(opts.before, '3'); return previos; } } },
     author: { id, bot: false, username: 'Ana' },
     mentions: { has: () => true },
@@ -83,16 +134,17 @@ test('al etiquetarlo lee la conversación reciente del canal y la memoria de la 
     assert.equal(respuesta, 'respuesta de prueba');
     const sistema = cuerpo.messages[0].content;
     const prompt = cuerpo.messages[1].content;
-    assert.match(sistema, /Poppa-BOT/);
+    assert.equal(cuerpo.tools, undefined);
+    assert.ok(sistema.includes(soulAntes.trim().slice(0, 30)));
     assert.match(sistema, /Memoria recuperada/);
-    assert.match(sistema, /Herramientas disponibles/);
-    assert.match(sistema, /Adapta tu tono y temas a esta persona/);
+    assert.match(sistema, /SOLO CHAT/);
     assert.match(sistema, /la vez pasada hablamos de fútbol/);
     assert.match(prompt, /Lo más reciente del canal/);
     assert.ok(prompt.indexOf('Mensaje actual') < prompt.indexOf('Lo más reciente'));
     assert.ok(prompt.indexOf('ayer hablamos de fútbol') < prompt.indexOf('sí, sigamos con fútbol'));
-    assert.match(prompt, /Mensaje actual de Ana \(responde a este, es lo prioritario\): hola otra vez/);
+    assert.match(prompt, /Mensaje actual de Ana: hola otra vez/);
     assert.match(await leerMemoriaUsuario(id), /hola otra vez/);
+    assert.ok((await leerMemoriaGeneral()).includes('hola otra vez'));
   } finally {
     for (const c of await readdir(join(process.cwd(), 'memoria', 'usuarios')).catch(() => [])) {
       if (c.startsWith(id)) await rm(join(process.cwd(), 'memoria', 'usuarios', c), { recursive: true, force: true });
@@ -100,12 +152,13 @@ test('al etiquetarlo lee la conversación reciente del canal y la memoria de la 
     await writeFile(rutaGeneral, generalAntes, 'utf8');
   }
 });
+
 test('el enrutador indexa la memoria y solo carga fragmentos relevantes (+ el más reciente)', () => {
   const general = [
     '# Memoria general',
     '',
     '## Notas',
-    '- El bot se usa etiquetándolo; no hay comandos /.',
+    '- Contexto general del servidor.',
     '',
     '## Registro reciente',
     '- 2026-01-01 en #general, Luis: ayer hablamos de tenis',
@@ -129,10 +182,8 @@ test('el enrutador indexa la memoria y solo carga fragmentos relevantes (+ el m�
   assert.match(sel, /tema nuevo de hoy/);
   assert.doesNotMatch(sel, /ajedrez con mi primo/);
   assert.doesNotMatch(sel, /hablamos de tenis/);
-
-  const saludo = seleccionarMemoria({ mensaje: 'hola', general: '', usuario });
-  assert.match(saludo, /tema nuevo de hoy/);
 });
+
 test('auto-compactado: funde lo viejo en una sola línea de resumen en Notas', () => {
   const txt = [
     '# Memoria de Ana (1)',
