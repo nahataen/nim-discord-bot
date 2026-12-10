@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+modelo.json
+memoria/usuarios/
+memoria/contador-larry.json
+memoria/memory.md
+*.log
+
+
